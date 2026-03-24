@@ -104,6 +104,7 @@ function handleActivityEvent(msg) {
 
 // --- Streaming ---
 let streamingBubble = null; // current streaming message element
+let streamDebugLine = null; // collated debug line for streaming chunks
 
 function handleStreamChunk(content) {
   hideActivity();
@@ -114,12 +115,33 @@ function handleStreamChunk(content) {
   }
   streamingBubble.textContent += content;
   messagesEl.scrollTop = messagesEl.scrollHeight;
+
+  // Collate in debug stream
+  if (!streamDebugLine) {
+    streamDebugLine = addDebugEventReturning({
+      timestamp: Date.now(),
+      direction: "in",
+      kind: "stream",
+    });
+  }
+  const detailsEl = streamDebugLine.querySelector(".debug-details");
+  if (detailsEl) {
+    detailsEl.textContent += content;
+  }
 }
 
 function finalizeStream() {
   if (streamingBubble) {
     streamingBubble.classList.remove("streaming");
     streamingBubble = null;
+  }
+  if (streamDebugLine) {
+    // Truncate the debug line to a reasonable length
+    const detailsEl = streamDebugLine.querySelector(".debug-details");
+    if (detailsEl && detailsEl.textContent.length > 200) {
+      detailsEl.textContent = detailsEl.textContent.slice(0, 200) + "...";
+    }
+    streamDebugLine = null;
   }
 }
 
@@ -150,7 +172,7 @@ function handleMessage(msg) {
     case "debug_event":
       addDebugEvent(msg);
       if (msg.kind === "run.start") showActivity("Starting...");
-      if (msg.kind === "run.end") { finalizeStream(); hideActivity(); }
+      if (msg.kind === "run.end") { finalizeStream(); hideActivity(); streamDebugLine = null; }
       break;
     case "agent_activity":
       handleActivityEvent(msg);
@@ -237,6 +259,7 @@ function addDebugEvent(evt) {
   kind.textContent = evt.kind || "event";
 
   const details = document.createElement("span");
+  details.className = "debug-details";
   details.textContent = evt.details ? ` ${evt.details}` : "";
 
   div.appendChild(ts);
@@ -249,6 +272,12 @@ function addDebugEvent(evt) {
   while (debugEl.children.length > MAX_DEBUG_LINES) {
     debugEl.removeChild(debugEl.lastElementChild);
   }
+}
+
+/** Like addDebugEvent but returns the DOM element for later updates. */
+function addDebugEventReturning(evt) {
+  addDebugEvent(evt);
+  return debugEl.firstElementChild;
 }
 
 // --- Approval Cards ---

@@ -115,11 +115,15 @@ export class SmolClawBridge {
     this.ws.on("message", (data) => {
       try {
         const msg = JSON.parse(data.toString());
-        this.emitDebug(
-          "in",
-          msg?.event ?? msg?.method ?? msg?.type ?? "message",
-          this.preview(msg?.payload ?? msg?.error ?? msg)
-        );
+        // Suppress debug for streaming tokens — they're collated in the UI
+        const isStreamToken = msg?.event === "agent.message" && msg?.payload?.streaming === true;
+        if (!isStreamToken) {
+          this.emitDebug(
+            "in",
+            msg?.event ?? msg?.method ?? msg?.type ?? "message",
+            this.preview(msg?.payload ?? msg?.error ?? msg)
+          );
+        }
         this.handleMessage(msg);
       } catch {
         this.emitDebug("in", "text", this.preview(data.toString()));

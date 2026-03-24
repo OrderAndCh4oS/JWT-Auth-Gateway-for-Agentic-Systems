@@ -1,0 +1,11 @@
+JWT Auth Gateway for Agentic Systems
+
+A cryptographic capability-gated proxy that controls what AI agents can do. When an agent wants to execute a tool — write a file, run a command, search the web — the request passes through this gateway, which decides whether to allow it.
+
+How it works: The agent sends a tool request to the proxy. The proxy checks the risk level: read-only tools auto-approve; dangerous tools (file writes, shell commands) show an approval card in a browser dashboard for human review. Once approved, the proxy mints a short-lived Ed25519 JWT, calls the execution gateway with it, and returns only the result. The agent never sees the token — like Cloudflare's dynamic workers pattern, credentials are injected transparently.
+
+What's enforced cryptographically: Tool scope, parameter binding (SHA-256 hash), single-use nonces (replay prevention), 30-second expiry, and Ed25519 signatures. Tokens can't be forged, replayed, or repurposed.
+
+Architecture: Three services — auth proxy (Express), MCP gateway (Express), and any compatible agent runtime. Currently integrated with SmolClaw, but any system that speaks JSON-RPC can plug in.
+
+Features: Browser approval UI with streaming, activity status, token usage tracking, SQLite-backed auth, and Docker deployment with network isolation.

@@ -192,7 +192,10 @@ async function executeViaGateway(
     params: { name: tool, arguments: params },
   };
 
-  const response = await fetch(gatewayUrl, {
+  // Force IPv4 to avoid ::1 connection refused when gateway binds 0.0.0.0
+  const resolvedUrl = gatewayUrl.replace("localhost", "127.0.0.1");
+
+  const response = await fetch(resolvedUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -201,7 +204,19 @@ async function executeViaGateway(
     body: JSON.stringify(payload),
   });
 
-  const result = await response.json() as Record<string, unknown>;
+  const text = await response.text();
+  let result: Record<string, unknown>;
+  try {
+    result = JSON.parse(text);
+  } catch {
+    // Gateway may return SSE format: "event: message\ndata: {...}"
+    const dataLine = text.split("\n").find(l => l.startsWith("data: "));
+    if (dataLine) {
+      result = JSON.parse(dataLine.slice(6));
+    } else {
+      throw new Error(`Unexpected gateway response: ${text.slice(0, 200)}`);
+    }
+  }
 
   if (result.error) {
     throw new Error((result.error as Record<string, unknown>).message as string || "Gateway execution failed");
