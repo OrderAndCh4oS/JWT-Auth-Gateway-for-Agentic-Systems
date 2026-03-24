@@ -7,6 +7,7 @@ import { createListDirTool } from "./handlers/list-dir.js";
 import { createShellExecTool } from "./handlers/shell-exec.js";
 import { createHttpFetchTool } from "./handlers/http-fetch.js";
 import { createWebSearchTool } from "./handlers/web-search.js";
+import { createRunCodeTool } from "./handlers/run-code.js";
 
 export interface RegistryOptions {
   braveApiKey?: string;
@@ -56,5 +57,6 @@ export function createSmolClawRegistry(
   registry.register(createShellExecTool(sandboxDir));
   registry.register(createHttpFetchTool());
   registry.register(createWebSearchTool({ apiKey: options?.braveApiKey }));
+  registry.register(createRunCodeTool(sandboxDir));
   return registry;
 }

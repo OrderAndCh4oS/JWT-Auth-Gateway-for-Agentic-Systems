@@ -1,0 +1,12 @@
+FROM python:3.13-slim
+
+RUN pip install --no-cache-dir \
+    requests \
+    numpy \
+    pandas \
+    beautifulsoup4 \
+    lxml
+
+RUN useradd -m -s /bin/sh runner
+USER runner
+WORKDIR /home/runner

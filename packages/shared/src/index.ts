@@ -58,3 +58,5 @@ export { createHttpFetchTool } from "./tools/handlers/http-fetch.js";
 export type { HttpFetchOptions } from "./tools/handlers/http-fetch.js";
 export { createWebSearchTool } from "./tools/handlers/web-search.js";
 export type { WebSearchOptions } from "./tools/handlers/web-search.js";
+export { createRunCodeTool } from "./tools/handlers/run-code.js";
+export type { RunCodeOptions } from "./tools/handlers/run-code.js";
