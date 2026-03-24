@@ -5,4 +5,8 @@ dist/
 keys.json
 *.sqlite
 *.db
+*.db-shm
+*.db-wal
+sandbox/
+store/
 .DS_Store
