@@ -1,0 +1,23 @@
+{
+  "name": "smolclaw-jwt-auth-system",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w packages/shared && npm run build -w packages/mcp-gateway && npm run build -w packages/client",
+    "build:shared": "npm run build -w packages/shared",
+    "build:gateway": "npm run build -w packages/mcp-gateway",
+    "build:client": "npm run build -w packages/client",
+    "start:client": "npm run dev -w packages/client",
+    "start:gateway": "npm run dev -w packages/mcp-gateway",
+    "setup-keys": "tsx scripts/setup-keys.ts",
+    "test": "npm run test -w @smolclaw-auth/shared",
+    "test:all": "npm test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0"
+  }
+}

@@ -1,0 +1,26 @@
+FROM node:20-slim AS build
+
+WORKDIR /build
+COPY package.json tsconfig.base.json ./
+COPY packages/shared/ packages/shared/
+COPY packages/client/ packages/client/
+
+RUN npm install --workspace packages/shared --workspace packages/client && \
+    npm run build -w packages/shared && \
+    npm run build -w packages/client
+
+FROM node:20-slim
+
+WORKDIR /app
+COPY --from=build /build/node_modules node_modules
+COPY --from=build /build/packages/shared/dist packages/shared/dist
+COPY --from=build /build/packages/shared/package.json packages/shared/package.json
+COPY --from=build /build/packages/client/dist packages/client/dist
+COPY --from=build /build/packages/client/public packages/client/public
+COPY --from=build /build/packages/client/package.json packages/client/package.json
+COPY --from=build /build/package.json package.json
+
+RUN mkdir -p /app/sandbox /app/keys
+
+EXPOSE 3000
+CMD ["node", "packages/client/dist/server.js"]

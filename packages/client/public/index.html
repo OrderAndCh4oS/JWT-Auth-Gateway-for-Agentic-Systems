@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SmolClaw Auth — JWT Capability Gateway</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>SmolClaw Auth</h1>
+    <span id="status" class="status disconnected">Disconnected</span>
+  </header>
+
+  <main>
+    <section id="chat-panel">
+      <div id="messages"></div>
+      <form id="chat-form">
+        <input type="text" id="chat-input" placeholder="Send a message to the agent..." autocomplete="off">
+        <button type="submit">Send</button>
+      </form>
+    </section>
+
+    <section id="approval-panel">
+      <h2>Policy</h2>
+      <div id="policy-settings">
+        <label>Enforce MCP-only
+          <input id="policy-enforce-mcp" type="checkbox">
+        </label>
+        <label>High-risk token policy
+          <select id="policy-token-policy">
+            <option value="single-use-only">single-use-only</option>
+            <option value="operator-choice">operator-choice</option>
+          </select>
+        </label>
+        <label>Deny behavior
+          <select id="policy-deny-behavior">
+            <option value="hard-stop">hard-stop</option>
+            <option value="continue">continue</option>
+          </select>
+        </label>
+        <label>Acceptance mode
+          <select id="policy-acceptance-mode">
+            <option value="inject-and-return">inject-and-return</option>
+            <option value="return-only">return-only</option>
+          </select>
+        </label>
+        <button id="policy-save" type="button">Save Policy</button>
+      </div>
+      <h2>Pending Approvals</h2>
+      <div id="approvals">
+        <p class="empty-state">No pending tool requests</p>
+      </div>
+      <h2>Live Debug Stream</h2>
+      <div id="debug-stream">
+        <p class="empty-state">No events yet</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

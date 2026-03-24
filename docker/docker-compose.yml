@@ -1,0 +1,70 @@
+version: "3.8"
+
+services:
+  smolclaw:
+    build:
+      context: ../../smol-claw
+      dockerfile: Dockerfile
+    ports:
+      - "18789:18789"
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - GATEWAY_MODE=mcp
+      - TOKEN_ISSUER_URL=http://client:3000/mcp-tokens
+      - GATEWAY_URL=http://mcp-gateway:3200/mcp
+    volumes:
+      - ./store:/app/store
+      - sandbox:/app/sandbox
+    networks:
+      - auth-control-net
+
+  mcp-gateway:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.gateway
+    ports:
+      - "3200:3200"
+    environment:
+      - PORT=3200
+      - PUBLIC_KEY_JWK=${PUBLIC_KEY_JWK}
+      - SANDBOX_DIR=/app/sandbox
+      - BRAVE_API_KEY=${BRAVE_API_KEY:-}
+    volumes:
+      - sandbox:/app/sandbox
+    networks:
+      - auth-control-net
+      - auth-egress-net
+
+  client:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.client
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - SMOLCLAW_WS_URL=ws://smolclaw:18789
+      - SMOLCLAW_TOKEN=${SMOLCLAW_TOKEN:-smolclaw-dev-token}
+      - SMOLCLAW_SESSION_KEY=${SMOLCLAW_SESSION_KEY:-main}
+      - SANDBOX_DIR=/app/sandbox
+      - KEY_FILE=/app/keys/keys.json
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - SMOLCLAW_ENFORCE_MCP_ONLY=${SMOLCLAW_ENFORCE_MCP_ONLY:-true}
+      - SMOLCLAW_HIGH_RISK_TOKEN_POLICY=${SMOLCLAW_HIGH_RISK_TOKEN_POLICY:-single-use-only}
+      - SMOLCLAW_DENY_BEHAVIOR=${SMOLCLAW_DENY_BEHAVIOR:-hard-stop}
+    volumes:
+      - sandbox:/app/sandbox
+      - keys:/app/keys
+    networks:
+      - auth-control-net
+      - auth-egress-net
+
+volumes:
+  sandbox:
+  keys:
+
+networks:
+  auth-control-net:
+    internal: true
+  auth-egress-net:
