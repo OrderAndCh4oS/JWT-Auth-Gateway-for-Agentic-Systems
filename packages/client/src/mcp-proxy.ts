@@ -9,6 +9,7 @@ export interface TokenIssuerOptions {
   approvalManager: ApprovalManager;
   tokenSigner: TokenSigner;
   sandboxDir: string;
+  gatewayUrl: string;
   getPolicy: () => PolicyConfig;
   onApprovalResolved?: (event: {
     approved: boolean;
@@ -27,7 +28,7 @@ export interface TokenIssuerOptions {
  * - Human denies -> returns an error
  */
 export function createTokenIssuer(options: TokenIssuerOptions): Router {
-  const { approvalManager, tokenSigner, sandboxDir, getPolicy, onApprovalResolved } = options;
+  const { approvalManager, tokenSigner, sandboxDir, gatewayUrl, getPolicy, onApprovalResolved } = options;
   const router = Router();
   const registry = createSmolClawRegistry(sandboxDir);
 
@@ -61,7 +62,7 @@ export function createTokenIssuer(options: TokenIssuerOptions): Router {
         break;
       // SmolClaw McpClient compat: simplified token request
       case "request_token":
-        await handleRequestToken(body, res, registry, approvalManager, tokenSigner, getPolicy, onApprovalResolved);
+        await handleRequestToken(body, res, registry, approvalManager, tokenSigner, gatewayUrl, getPolicy, onApprovalResolved);
         break;
       default:
         res.json({
@@ -175,9 +176,47 @@ async function handleToolsCall(
 }
 
 /**
- * SmolClaw McpClient compatibility handler.
+ * Execute a tool call via the gateway using a JWT token.
+ * The token is minted and consumed internally — never returned to the agent.
+ */
+async function executeViaGateway(
+  gatewayUrl: string,
+  tool: string,
+  params: Record<string, unknown>,
+  token: string
+): Promise<Record<string, unknown>> {
+  const payload = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: tool, arguments: params },
+  };
+
+  const response = await fetch(gatewayUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const result = await response.json() as Record<string, unknown>;
+
+  if (result.error) {
+    throw new Error((result.error as Record<string, unknown>).message as string || "Gateway execution failed");
+  }
+
+  return result.result as Record<string, unknown>;
+}
+
+/**
+ * SmolClaw McpClient compatibility handler — PROXY EXECUTION MODEL.
+ * The agent sends a tool request. We approve, mint a token, execute via gateway,
+ * and return only the result. The agent never sees the JWT.
+ *
  * Accepts: {"method": "request_token", "params": {"tool": "...", "arguments": {...}}}
- * Returns: {"result": {"token": "..."}} or {"error": {...}}
+ * Returns: {"result": {content: [{type, text}]}} or {"error": {...}}
  */
 async function handleRequestToken(
   body: Record<string, unknown>,
@@ -185,6 +224,7 @@ async function handleRequestToken(
   registry: ReturnType<typeof createSmolClawRegistry>,
   approvalManager: ApprovalManager,
   tokenSigner: TokenSigner,
+  gatewayUrl: string,
   getPolicy: () => PolicyConfig,
   onApprovalResolved?: (event: {
     approved: boolean;
@@ -211,51 +251,58 @@ async function handleRequestToken(
   const toolDescription = toolDef?.description ?? "Unknown tool";
   const policy = getPolicy();
 
+  let token: string;
+
   // Auto-approve low-risk tools
   if (riskLevel === "auto-approve" || riskLevel === "notify") {
-    const token = await tokenSigner.signForTool(targetTool, {
+    token = await tokenSigner.signForTool(targetTool, {
       usage: "single-use",
       params: targetParams,
     });
     onApprovalResolved?.({ approved: true, tool: targetTool, riskLevel });
+  } else {
+    // Requires human approval
+    const approval = await approvalManager.request(targetTool, targetParams, riskLevel, toolDescription, {
+      highRiskTokenPolicy: policy.highRiskTokenPolicy,
+    });
+
+    if (!approval.approved) {
+      onApprovalResolved?.({ approved: false, tool: targetTool, riskLevel });
+      res.json({
+        jsonrpc: "2.0",
+        id: body.id,
+        error: { code: -32001, message: `Human declined authorization for '${targetTool}'.` },
+      });
+      return;
+    }
+
+    const forcedSingleUse = riskLevel === "approve" && policy.highRiskTokenPolicy === "single-use-only";
+    const usage: TokenUsage = forcedSingleUse ? "single-use" : approval.tokenType;
+    const durationSeconds = forcedSingleUse ? 30 : approval.durationSeconds;
+    token = await tokenSigner.signForTool(targetTool, {
+      usage,
+      params: usage === "single-use" ? targetParams : undefined,
+      expirySeconds: durationSeconds,
+    });
+    onApprovalResolved?.({ approved: true, tool: targetTool, riskLevel });
+  }
+
+  // Execute via gateway — token never leaves this process
+  try {
+    const result = await executeViaGateway(gatewayUrl, targetTool, targetParams, token);
     res.json({
       jsonrpc: "2.0",
       id: body.id,
-      result: { token },
+      result,
     });
-    return;
-  }
-
-  // Requires human approval
-  const approval = await approvalManager.request(targetTool, targetParams, riskLevel, toolDescription, {
-    highRiskTokenPolicy: policy.highRiskTokenPolicy,
-  });
-
-  if (!approval.approved) {
-    onApprovalResolved?.({ approved: false, tool: targetTool, riskLevel });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     res.json({
       jsonrpc: "2.0",
       id: body.id,
-      error: { code: -32001, message: `Human declined authorization for '${targetTool}'.` },
+      error: { code: -32001, message: `Tool execution failed: ${message}` },
     });
-    return;
   }
-
-  const forcedSingleUse = riskLevel === "approve" && policy.highRiskTokenPolicy === "single-use-only";
-  const usage: TokenUsage = forcedSingleUse ? "single-use" : approval.tokenType;
-  const durationSeconds = forcedSingleUse ? 30 : approval.durationSeconds;
-  const token = await tokenSigner.signForTool(targetTool, {
-    usage,
-    params: usage === "single-use" ? targetParams : undefined,
-    expirySeconds: durationSeconds,
-  });
-  onApprovalResolved?.({ approved: true, tool: targetTool, riskLevel });
-
-  res.json({
-    jsonrpc: "2.0",
-    id: body.id,
-    result: { token },
-  });
 }
 
 async function issueToken(

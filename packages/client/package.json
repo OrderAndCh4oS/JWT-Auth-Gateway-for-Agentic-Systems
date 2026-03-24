@@ -10,11 +10,17 @@
   },
   "dependencies": {
     "@smolclaw-auth/shared": "*",
+    "bcrypt": "^5.1.0",
+    "better-sqlite3": "^11.0.0",
+    "cookie-parser": "^1.4.7",
     "express": "^4.21.0",
     "uuid": "^10.0.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@types/bcrypt": "^5.0.0",
+    "@types/better-sqlite3": "^7.0.0",
+    "@types/cookie-parser": "^1.4.0",
     "@types/express": "^5.0.0",
     "@types/node": "^22.0.0",
     "@types/uuid": "^10.0.0",

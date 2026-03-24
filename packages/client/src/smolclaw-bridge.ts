@@ -13,6 +13,8 @@ export interface SmolClawBridgeOptions {
   onRunState?: (event: RunStateEvent) => void;
   /** Called for agent.activity events (LLM/tool usage tracking) */
   onActivityEvent?: (payload: Record<string, unknown>) => void;
+  /** Called for streaming text chunks (token-by-token LLM output) */
+  onStreamChunk?: (content: string, runId: string) => void;
 }
 
 export interface BridgeDebugEvent {
@@ -216,7 +218,13 @@ export class SmolClawBridge {
     }
 
     if (msg.type === "event" && msg.event === "agent.message") {
-      this.options.onAgentMessage(msg.payload?.content ?? msg.payload?.text ?? JSON.stringify(msg.payload));
+      const content = msg.payload?.content ?? msg.payload?.text ?? JSON.stringify(msg.payload);
+      const runId = msg.payload?.runId ?? "";
+      if (msg.payload?.streaming === true && this.options.onStreamChunk) {
+        this.options.onStreamChunk(content, runId);
+      } else {
+        this.options.onAgentMessage(content);
+      }
     } else if (msg.type === "event" && msg.event === "agent.response") {
       this.options.onAgentMessage(msg.payload?.content ?? msg.payload?.text ?? JSON.stringify(msg.payload));
     } else if (msg.type === "event" && msg.event === "chat") {

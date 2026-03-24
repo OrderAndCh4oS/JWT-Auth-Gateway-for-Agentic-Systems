@@ -12,6 +12,8 @@ export interface BrowserWSOptions {
   path?: string;
   onChatMessage: (content: string) => void;
   onApprovalResponse: (response: ApprovalResponse) => void;
+  /** Optional session validator for cookie auth */
+  validateSession?: (cookieHeader: string | undefined) => boolean;
 }
 
 export interface DebugEventMessage {
@@ -37,6 +39,16 @@ export class BrowserWS {
     this.wss = new WebSocketServer({
       server: options.server,
       path: options.path ?? "/ws",
+      verifyClient: options.validateSession
+        ? (info, cb) => {
+            const valid = options.validateSession!(info.req.headers.cookie);
+            if (!valid) {
+              cb(false, 401, "Unauthorized");
+              return;
+            }
+            cb(true);
+          }
+        : undefined,
     });
 
     this.wss.on("connection", (ws) => {

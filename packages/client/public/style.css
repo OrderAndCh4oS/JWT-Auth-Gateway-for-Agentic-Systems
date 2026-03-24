@@ -97,6 +97,50 @@ main {
   max-width: 100%;
 }
 
+.message.streaming::after {
+  content: "\25CF";
+  color: #58a6ff;
+  animation: blink 1s step-end infinite;
+  margin-left: 2px;
+}
+
+@keyframes blink {
+  50% { opacity: 0; }
+}
+
+/* Activity Status */
+.activity-status {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: #8b949e;
+  font-style: italic;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.activity-status.visible { display: flex; }
+
+.activity-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #30363d;
+  border-top-color: #58a6ff;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.activity-status .activity-text { flex: 1; }
+
+.activity-status.completed { color: #3fb950; }
+.activity-status.failed { color: #f85149; }
+
 #chat-form {
   display: flex;
   padding: 12px;

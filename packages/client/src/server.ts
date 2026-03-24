@@ -1,4 +1,5 @@
 import express from "express";
+import cookieParser from "cookie-parser";
 import { createServer } from "http";
 import { Readable } from "node:stream";
 import { resolve } from "path";
@@ -18,6 +19,7 @@ import { TokenSigner } from "./token-signer.js";
 import { createTokenIssuer } from "./mcp-proxy.js";
 import { BrowserWS } from "./browser-ws.js";
 import { SmolClawBridge } from "./smolclaw-bridge.js";
+import { initAuth, requireAuth, handleLogin, handleLogout, validateWsSession } from "./auth.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -33,6 +35,9 @@ const MODEL_PROXY_API_KEY =
   process.env.OPENAI_API_KEY ??
   "";
 const POLICY_FILE = process.env.POLICY_FILE ?? resolve(SANDBOX_DIR, "policy.json");
+const GATEWAY_URL = process.env.GATEWAY_URL ?? "http://localhost:3200/mcp";
+const AUTH_DB = process.env.AUTH_DB ?? resolve(__dirname, "../../auth.db");
+const AUTH_PASSWORD = process.env.AUTH_PASSWORD;
 
 function parseBool(value: string | undefined, fallback: boolean): boolean {
   if (value == null) return fallback;
@@ -72,6 +77,9 @@ async function main() {
   console.log("===========================================");
   console.log("  SmolClaw JWT Auth Client");
   console.log("===========================================\n");
+
+  // --- Auth ---
+  await initAuth(AUTH_DB, AUTH_PASSWORD);
 
   // --- Key Management ---
   let keyPairJwk: KeyPairJWK;
@@ -113,12 +121,25 @@ async function main() {
   };
   let lastApprovedHighRiskAt = 0;
   const APPROVAL_WINDOW_MS = 30_000;
-  const looksLikeNativeWriteSuccess = (text: string): boolean =>
-    /successfully written|wrote (the )?file|saved (to|file)|file .+ has been successfully written/i.test(text);
+  // Track tools that were issued JWT tokens (approved through our gateway)
+  const recentlyApprovedTools = new Set<string>();
+  // Tools that mutate state and must go through JWT auth
+  const WRITE_TOOLS = new Set(["write_file", "edit_file", "exec", "file-write", "edit-file", "shell-exec"]);
 
   // --- Express App ---
   const app = express();
   app.use(express.json());
+  app.use(cookieParser());
+
+  // Login/logout routes (before auth middleware)
+  app.get("/login", (_req, res) => {
+    res.sendFile(resolve(__dirname, "../public/login.html"));
+  });
+  app.post("/api/login", handleLogin);
+  app.post("/api/logout", handleLogout);
+
+  // Auth middleware — protects all routes below
+  app.use(requireAuth);
 
   // OpenAI-compatible proxy endpoint for SmolClaw.
   // SmolClaw calls this internal endpoint; the client injects the real upstream API key.
@@ -183,12 +204,16 @@ async function main() {
     approvalManager,
     tokenSigner,
     sandboxDir: SANDBOX_DIR,
+    gatewayUrl: GATEWAY_URL,
     getPolicy,
-    onApprovalResolved: ({ approved, riskLevel }) => {
+    onApprovalResolved: ({ approved, tool, riskLevel }) => {
       if (approved) {
         if (riskLevel === "approve") {
           lastApprovedHighRiskAt = Date.now();
         }
+        // Track that this tool was approved through our JWT flow
+        recentlyApprovedTools.add(tool);
+        setTimeout(() => recentlyApprovedTools.delete(tool), APPROVAL_WINDOW_MS);
         return;
       }
       // Denied
@@ -234,6 +259,7 @@ async function main() {
   const browserWS = new BrowserWS({
     server: httpServer,
     path: "/ws",
+    validateSession: validateWsSession,
     onChatMessage: (content) => {
       console.log(`[chat] User: ${content}`);
       browserWS.sendChatMessage("user", content);
@@ -255,14 +281,6 @@ async function main() {
     token: SMOLCLAW_TOKEN,
     sessionKey: SMOLCLAW_SESSION_KEY,
     onAgentMessage: (content) => {
-      if (getPolicy().enforceMcpOnly) {
-        const hasRecentApproval = Date.now() - lastApprovedHighRiskAt < APPROVAL_WINDOW_MS;
-        if (looksLikeNativeWriteSuccess(content) && !hasRecentApproval) {
-          browserWS.sendChatMessage("system", "Policy violation: native write path detected. Run stopped.");
-          smolclawBridge.abortActiveRun();
-          return;
-        }
-      }
       console.log(`[chat] Agent: ${content.slice(0, 100)}...`);
       browserWS.sendChatMessage("agent", content);
     },
@@ -294,10 +312,40 @@ async function main() {
       });
     },
     onActivityEvent: (payload) => {
-      // Relay agent.activity events (LLM/tool usage) to browser
+      // Check for write tools that bypassed the JWT gateway
+      if (
+        getPolicy().enforceMcpOnly &&
+        payload.type === "tool" &&
+        payload.phase === "end" &&
+        payload.ok === true &&
+        typeof payload.name === "string" &&
+        WRITE_TOOLS.has(payload.name) &&
+        !recentlyApprovedTools.has(payload.name)
+      ) {
+        console.log(`[policy] Native write detected: ${payload.name} executed without JWT approval`);
+        browserWS.sendChatMessage(
+          "system",
+          `Policy violation: '${payload.name}' executed without JWT authorization. Run stopped.`
+        );
+        if (getPolicy().denyBehavior === "hard-stop") {
+          smolclawBridge.abortActiveRun();
+        }
+      }
+
+      // Relay agent.activity events to browser
+      // Preserve payload's "type" field as "activityType" to avoid clobbering
       browserWS.broadcastRaw({
         type: "agent_activity",
+        activityType: payload.type,
         ...payload,
+        timestamp: Date.now(),
+      });
+    },
+    onStreamChunk: (content, runId) => {
+      browserWS.broadcastRaw({
+        type: "stream_chunk",
+        content,
+        runId,
         timestamp: Date.now(),
       });
     },

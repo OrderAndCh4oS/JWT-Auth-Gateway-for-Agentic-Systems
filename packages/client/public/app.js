@@ -46,30 +46,123 @@ function setStatus(connected) {
   el.className = "status " + (connected ? "connected" : "disconnected");
 }
 
+// --- Chat Elements ---
+const messagesEl = document.getElementById("messages");
+const chatForm = document.getElementById("chat-form");
+const chatInput = document.getElementById("chat-input");
+
+// --- Activity Status ---
+const activityEl = document.getElementById("activity-status");
+const activityTextEl = activityEl.querySelector(".activity-text");
+const activitySpinnerEl = activityEl.querySelector(".activity-spinner");
+let activityClearTimer = null;
+
+function showActivity(text, spinning = true) {
+  if (activityClearTimer) { clearTimeout(activityClearTimer); activityClearTimer = null; }
+  activityTextEl.textContent = text;
+  activitySpinnerEl.style.display = spinning ? "" : "none";
+  activityEl.className = "activity-status visible";
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function showActivityBrief(text, className, durationMs = 2000) {
+  if (activityClearTimer) { clearTimeout(activityClearTimer); activityClearTimer = null; }
+  activityTextEl.textContent = text;
+  activitySpinnerEl.style.display = "none";
+  activityEl.className = `activity-status visible ${className}`;
+  activityClearTimer = setTimeout(hideActivity, durationMs);
+}
+
+function hideActivity() {
+  if (activityClearTimer) { clearTimeout(activityClearTimer); activityClearTimer = null; }
+  activityEl.className = "activity-status";
+}
+
+function handleActivityEvent(msg) {
+  const actType = msg.activityType; // "llm" or "tool"
+  const phase = msg.phase;
+
+  if (actType === "llm" || msg.model) {
+    if (phase === "start") {
+      showActivity("Thinking...");
+    } else if (phase === "end") {
+      const tokens = msg.total_tokens;
+      const dur = msg.duration_ms ? (msg.duration_ms / 1000).toFixed(1) : null;
+      const detail = tokens ? `${tokens} tokens${dur ? ` (${dur}s)` : ""}` : "";
+      showActivityBrief(`Thought: ${detail}`, "completed", 2000);
+    }
+  } else if (actType === "tool" || msg.name) {
+    if (phase === "start") {
+      showActivity(`Running ${msg.name || "tool"}...`);
+    } else if (phase === "end") {
+      const ok = msg.ok !== false;
+      const label = ok ? "completed" : "failed";
+      showActivityBrief(`${msg.name || "tool"} ${label}`, ok ? "completed" : "failed", 2000);
+    }
+  }
+}
+
+// --- Streaming ---
+let streamingBubble = null; // current streaming message element
+
+function handleStreamChunk(content) {
+  hideActivity();
+  if (!streamingBubble) {
+    streamingBubble = document.createElement("div");
+    streamingBubble.className = "message agent streaming";
+    messagesEl.appendChild(streamingBubble);
+  }
+  streamingBubble.textContent += content;
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function finalizeStream() {
+  if (streamingBubble) {
+    streamingBubble.classList.remove("streaming");
+    streamingBubble = null;
+  }
+}
+
 // --- Message Handling ---
 function handleMessage(msg) {
   switch (msg.type) {
+    case "stream_chunk":
+      handleStreamChunk(msg.content);
+      break;
     case "chat_message":
-      addChatMessage(msg.role, msg.content);
+      if (msg.role === "agent" && streamingBubble) {
+        // Final message replaces streamed content
+        streamingBubble.textContent = msg.content;
+        finalizeStream();
+      } else {
+        finalizeStream();
+        addChatMessage(msg.role, msg.content);
+      }
+      hideActivity();
       break;
     case "approval_request":
       addApprovalCard(msg);
+      showActivity("Waiting for approval...");
       break;
     case "tool_execution_result":
       updateApprovalCard(msg);
       break;
     case "debug_event":
       addDebugEvent(msg);
+      if (msg.kind === "run.start") showActivity("Starting...");
+      if (msg.kind === "run.end") { finalizeStream(); hideActivity(); }
       break;
     case "agent_activity":
+      handleActivityEvent(msg);
       addDebugEvent({
         timestamp: msg.timestamp,
         direction: "in",
-        kind: `${msg.type_}:${msg.phase}`,
+        kind: `${msg.activityType}:${msg.phase}`,
         details: msg.name || msg.model || "",
       });
       break;
     case "usage_summary":
+      hideActivity();
       addDebugEvent({
         timestamp: msg.timestamp,
         direction: "local",
@@ -81,9 +174,6 @@ function handleMessage(msg) {
 }
 
 // --- Chat ---
-const messagesEl = document.getElementById("messages");
-const chatForm = document.getElementById("chat-form");
-const chatInput = document.getElementById("chat-input");
 
 chatForm.addEventListener("submit", (e) => {
   e.preventDefault();

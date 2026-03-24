@@ -1,12 +1,15 @@
-# SmolClaw JWT Auth System
+# JWT Auth Gateway for Agentic Systems
 
-Cryptographic capability-gated tool authorization for [SmolClaw](https://github.com/orderandchaos/smol-claw). Agents cannot execute tools without human-approved, short-lived, unforgeable JWT tokens.
+Cryptographic capability-gated tool authorization for AI agents. Agents cannot execute tools without human-approved, short-lived, unforgeable JWT tokens. The agent never sees or handles the token — the proxy mints, injects, and validates credentials transparently.
+
+Currently integrated with [SmolClaw](https://github.com/orderandchaos/smol-claw), but any agentic system supporting the JSON-RPC protocol can be dropped in as a replacement.
 
 ## Why This Exists
 
-SmolClaw is an agentic assistant with tools for filesystem access, shell execution, web requests, and persistent memory. By default, any agent can execute any tool without restriction. This project wraps SmolClaw's tool execution in a JWT authorization layer that makes it **cryptographically impossible** for an agent to:
+AI agents with tool access (filesystem, shell, web) can execute any operation without restriction. This project wraps tool execution in a JWT authorization layer that makes it **cryptographically impossible** for an agent to:
 
 - Execute tools without human approval
+- See, leak, or misuse credentials (proxy-execution model)
 - Replay a previously approved token (single-use nonces)
 - Use a token after it expires (30s for single-use, 300s for reusable)
 - Forge or tamper with a token (Ed25519 signatures)
@@ -15,33 +18,69 @@ SmolClaw is an agentic assistant with tools for filesystem access, shell executi
 
 ## Architecture
 
-```
-Browser (approval UI) <--WS--> Client (Express :3000)
-                                    |
-                                    +-> SmolClaw (Python WS :18789)
-                                    |
-Agent (inside SmolClaw) -> Token Issuer (:3000/api/request-token)
-                        -> JWT Gateway  (:3200/mcp) [Bearer token]
-                                    |
-                                    +-> Sandboxed tool execution
+```mermaid
+graph TB
+    subgraph Browser
+        UI[Approval UI]
+    end
+
+    subgraph Client["Auth Proxy (Express :3000)"]
+        TI[Token Issuer]
+        AM[Approval Manager]
+        TS[Token Signer<br/>Ed25519]
+        BR[Agent Bridge<br/>WebSocket]
+    end
+
+    subgraph Gateway["MCP Gateway (Express :3200)"]
+        JW[JWT Validator]
+        TR[Tool Registry]
+        SB[Sandbox]
+    end
+
+    subgraph Agent["Agent Runtime (e.g. SmolClaw :18789)"]
+        AL[Agent Loop]
+        MC[MCP Client]
+        MT[Memory Tools<br/>direct, no JWT]
+    end
+
+    UI <-->|WebSocket<br/>approvals + streaming| Client
+    BR <-->|WebSocket<br/>chat + activity events| Agent
+
+    MC -->|"1. POST {tool, params}<br/>single request"| TI
+    TI --> AM
+    AM -->|high-risk| UI
+    AM -->|low-risk<br/>auto-approve| TS
+    UI -->|approve/deny| AM
+    AM --> TS
+    TS -->|"2. mint JWT<br/>(internal, never exposed)"| JW
+    JW -->|"3. validate sig, expiry,<br/>nonce, scope, params_hash"| TR
+    TR --> SB
+    SB -->|"4. tool result"| TI
+    TI -->|"5. result only<br/>(no token)"| MC
+
+    style Client fill:#1f3a5f,stroke:#58a6ff,color:#e1e4e8
+    style Gateway fill:#0d4429,stroke:#3fb950,color:#e1e4e8
+    style Agent fill:#1c2333,stroke:#30363d,color:#e1e4e8
+    style Browser fill:#3d2e00,stroke:#d29922,color:#e1e4e8
 ```
 
 **Three services:**
 
 | Service | Port | Role |
 |---------|------|------|
-| **Client** | 3000 | Token issuer, approval manager, browser UI, SmolClaw bridge |
-| **MCP Gateway** | 3200 | JWT validation, tool execution in sandbox |
-| **SmolClaw** | 18789 | Agent runtime with memory (unchanged, runs in MCP mode) |
+| **Auth Proxy** | 3000 | Token issuer, approval manager, browser UI, agent bridge |
+| **MCP Gateway** | 3200 | JWT validation, sandboxed tool execution |
+| **Agent Runtime** | 18789 | AI agent (SmolClaw or any compatible system) |
 
-**Token flow:**
-1. Agent requests a capability token from the Client for a specific tool + params
-2. Client checks the tool's risk level and approval policy
-3. Low-risk tools (read_file, list_dir) are auto-approved; high-risk tools (exec, write_file) require human approval via the browser UI
-4. Client mints an Ed25519-signed JWT with tool scope, nonce, params hash, and expiry
-5. Agent sends the JWT as a Bearer token when calling the tool on the Gateway
-6. Gateway validates signature, expiry, nonce (single-use), tool scope, and params hash
-7. If valid, Gateway executes the tool in the sandbox and returns the result
+**Proxy-execution flow (agent never sees tokens):**
+1. Agent sends a tool request to the Auth Proxy: `{tool: "web-search", params: {query: "..."}}`
+2. Proxy checks the tool's risk level — auto-approves low-risk, shows approval card for high-risk
+3. Proxy mints an Ed25519-signed JWT internally (tool scope, nonce, params hash, 30s expiry)
+4. Proxy calls the Gateway with the JWT as a Bearer token — the token never leaves the proxy process
+5. Gateway validates signature, expiry, nonce, tool scope, and params hash
+6. Gateway executes the tool in the sandbox and returns the result through the proxy to the agent
+
+The agent receives only the tool result. No token, no credentials, no signing key. Like [Cloudflare's dynamic workers](https://blog.cloudflare.com/dynamic-workers/) pattern — credential injection that's invisible to the caller.
 
 ## Tool Risk Levels
 
@@ -133,23 +172,51 @@ docker compose -f docker/docker-compose.yml up -d
 | **Constrained** | `{tool: "file-write", constraints: {path: "/safe/"}}` | Approve tool with param restrictions |
 | **Exact** | `{tool: "file-write", params_hash: "sha256:..."}` | Approve exact params only |
 
-## SmolClaw Integration
+## Agent Integration Protocol
 
-SmolClaw requires **zero code changes**. Its existing `McpClient` (`app/mcp_client.py`) already:
-1. Requests tokens via `POST /mcp-tokens` with JSON-RPC
-2. Calls tools via `POST /mcp` with `Authorization: Bearer <token>`
-3. Handles denied/error responses
+Any agentic system can integrate by implementing a simple JSON-RPC client that sends tool requests to the Auth Proxy:
 
-When SmolClaw runs with `mode="mcp"` in its tool factory, filesystem/shell/web tools automatically delegate through the JWT auth system. Memory tools remain direct (internal to SmolClaw's process).
+```
+POST /mcp-tokens
+Content-Type: application/json
+
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "request_token",
+  "params": {
+    "tool": "web-search",
+    "arguments": {"query": "example"}
+  }
+}
+```
+
+The proxy handles approval, JWT minting, gateway execution, and returns the tool result:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "content": [{"type": "text", "text": "{\"query\": \"example\", \"results\": [...]}"}]
+  }
+}
+```
+
+The agent never sees credentials. Any system that can POST JSON-RPC and parse the response works — SmolClaw, OpenClaw, custom agents, or any MCP-compatible runtime.
+
+### SmolClaw Integration
+
+SmolClaw uses this system via its `McpClient` (`app/mcp_client.py`). When running with `mode="mcp"` in its tool factory, filesystem/shell/web tools automatically delegate through the auth proxy. Memory tools remain direct (internal to SmolClaw's process).
 
 ## Network Isolation (Docker)
 
 ```
-auth-control-net (internal):  smolclaw <-> client <-> mcp-gateway
+auth-control-net (internal):  agent <-> client <-> mcp-gateway
 auth-egress-net  (external):  client, mcp-gateway (web tools, model proxy)
 ```
 
-SmolClaw has no direct internet access. All external requests must go through JWT-authorized tool calls on the gateway.
+The agent has no direct internet access. All external requests must go through JWT-authorized tool calls on the gateway.
 
 ## License
 

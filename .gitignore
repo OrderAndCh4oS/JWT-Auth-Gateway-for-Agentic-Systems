@@ -4,4 +4,5 @@ dist/
 .env.local
 keys.json
 *.sqlite
+*.db
 .DS_Store
