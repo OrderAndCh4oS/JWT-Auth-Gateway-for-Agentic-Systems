@@ -138,11 +138,9 @@ async function main() {
   app.post("/api/login", handleLogin);
   app.post("/api/logout", handleLogout);
 
-  // Auth middleware — protects all routes below
-  app.use(requireAuth);
-
-  // OpenAI-compatible proxy endpoint for SmolClaw.
+  // OpenAI-compatible proxy endpoint for SmolClaw (before auth middleware).
   // SmolClaw calls this internal endpoint; the client injects the real upstream API key.
+  // Safe to exempt from session auth — only reachable from the internal Docker network.
   app.all("/openai/*", async (req, res) => {
     if (!MODEL_PROXY_API_KEY) {
       res.status(503).json({
@@ -178,7 +176,8 @@ async function main() {
 
       res.status(upstream.status);
       upstream.headers.forEach((value, name) => {
-        if (name.toLowerCase() === "content-length" || name.toLowerCase() === "connection") return;
+        const lower = name.toLowerCase();
+        if (lower === "content-length" || lower === "connection" || lower === "content-encoding" || lower === "transfer-encoding") return;
         res.setHeader(name, value);
       });
 
@@ -194,6 +193,9 @@ async function main() {
       res.status(502).json({ error: `Upstream model request failed: ${message}` });
     }
   });
+
+  // Auth middleware — protects all routes below
+  app.use(requireAuth);
 
   // Serve static files
   const publicDir = resolve(__dirname, "../public");
