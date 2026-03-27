@@ -55,6 +55,7 @@ services:
       - SMOLCLAW_HIGH_RISK_TOKEN_POLICY=${SMOLCLAW_HIGH_RISK_TOKEN_POLICY:-single-use-only}
       - SMOLCLAW_DENY_BEHAVIOR=${SMOLCLAW_DENY_BEHAVIOR:-hard-stop}
       - AUTH_PASSWORD=${AUTH_PASSWORD:-}
+      - GATEWAY_URL=http://mcp-gateway:3200/mcp
     volumes:
       - sandbox:/app/sandbox
       - keys:/app/keys
